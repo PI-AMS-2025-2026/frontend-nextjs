@@ -21,6 +21,7 @@ import {
   DIAS,
   alocarAula,
   buscarAula,
+  buscarAulaSobreposta,
   verificarDrop,
   removerAula,
   type Aula,
@@ -61,6 +62,21 @@ type EstadoModal =
 
 type SugestaoDeCelula = NonNullable<ReturnType<typeof interpretarSugestao>>;
 const AVISO_CELULA_OCUPADA = "Já tem uma disciplina alocada nesse local";
+
+// Mensagem do bloqueio local: mesma célula ou outra linha com horário
+// sobreposto (blocos de 45 e 50 minutos).
+function avisoDeOcupacao(aulas: Aula[], dia: DiaSemana, horario: Horario, ignorarId?: string) {
+  const ocupante = buscarAulaSobreposta(aulas, dia, horario, ignorarId);
+  if (!ocupante || buscarAula(aulas, dia, horario)?.id === ocupante.id) return AVISO_CELULA_OCUPADA;
+  return `Esse horário se sobrepõe a ${ocupante.disciplina} (${ocupante.inicio} - ${ocupante.fim})`;
+}
+
+// Uma sugestão não serve se a célula já tem aula (inclusive a própria aula
+// sendo movida, que ficaria no mesmo lugar) ou se o horário se sobrepõe a
+// outra aula do mesmo dia.
+function sugestaoIndisponivel(aulas: Aula[], dia: DiaSemana, horario: Horario, aulaMovidaId?: string) {
+  return !!buscarAula(aulas, dia, horario) || !!buscarAulaSobreposta(aulas, dia, horario, aulaMovidaId);
+}
 
 export function TelaAlocacao({
   grades,
@@ -107,7 +123,7 @@ export function TelaAlocacao({
     ? salas.filter((item) => grade.salaIds.includes(item.id))
     : [];
   const sugestoesDisponiveis = sugestoes?.filter(item =>
-    !buscarAula(aulas, item.dia, item.horario) &&
+    !sugestaoIndisponivel(aulas, item.dia, item.horario, modal?.tipo === "sala" ? modal.aulaId : undefined) &&
     salasDaGrade.some(sala => sala.id === item.salaId),
   );
   const bloqueado = salvando || processando;
@@ -140,10 +156,10 @@ export function TelaAlocacao({
     setArrastando(ativo);
   }
 
-  function avisoOcupada() {
+  function avisoOcupada(aulasAtuais: Aula[], dia: DiaSemana, horario: Horario, ignorarId?: string) {
     setModal({
       tipo: "aviso",
-      titulo: AVISO_CELULA_OCUPADA,
+      titulo: avisoDeOcupacao(aulasAtuais, dia, horario, ignorarId),
     });
   }
 
@@ -160,7 +176,7 @@ export function TelaAlocacao({
   function usarSugestao(item: SugestaoDeCelula) {
     const atual = edicaoAtual.current;
     if (modal?.tipo !== "sala" || bloqueado || !atual || atual.gradeId !== grade?.id) return;
-    if (buscarAula(atual.aulas, item.dia, item.horario)) {
+    if (sugestaoIndisponivel(atual.aulas, item.dia, item.horario, modal.aulaId)) {
       setSugestoes(restantes => restantes?.filter(sugestao => sugestao !== item) ?? []);
       return;
     }
@@ -206,7 +222,7 @@ export function TelaAlocacao({
       return;
     const status = verificarDrop(aulas, dadosCanonicos, dia, horario);
     if (status === "ocupada") {
-      avisoOcupada();
+      avisoOcupada(aulas, dia, horario, dadosCanonicos.aulaId);
       return;
     }
     if (status === "invalida" || status === "mesma-celula") return;
@@ -262,7 +278,7 @@ export function TelaAlocacao({
         novoId: origem.id,
       });
       if (resultado.status === "ocupada") {
-        avisoOcupada();
+        avisoOcupada(atual.aulas, dia, horario, origem.id);
         return;
       }
       if (resultado.status !== "mover") return;
@@ -300,9 +316,8 @@ export function TelaAlocacao({
 
   async function confirmarSala() {
     if (modal?.tipo !== "sala" || !grade || !editando || bloqueado) return;
-    const ocupante = buscarAula(aulas, modal.dia, modal.horario);
-    if (ocupante && ocupante.id !== modal.aulaId) {
-      setErroValidacao(AVISO_CELULA_OCUPADA);
+    if (buscarAulaSobreposta(aulas, modal.dia, modal.horario, modal.aulaId)) {
+      setErroValidacao(avisoDeOcupacao(aulas, modal.dia, modal.horario, modal.aulaId));
       return;
     }
     const sala = salasDaGrade.find((item) => item.id === salaId);
@@ -353,7 +368,7 @@ export function TelaAlocacao({
       novoId: modal.aulaId ?? gerarId(),
     });
     if (resultado.status === "ocupada") {
-      setErroValidacao(AVISO_CELULA_OCUPADA);
+      setErroValidacao(avisoDeOcupacao(atual.aulas, modal.dia, modal.horario, modal.aulaId));
       return;
     }
     if (resultado.status !== "nova" && resultado.status !== "mover") return;
