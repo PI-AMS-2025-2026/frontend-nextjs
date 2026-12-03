@@ -86,6 +86,37 @@ export function buscarAula(aulas: Aula[], dia: DiaSemana, horario: Horario) {
   );
 }
 
+function minutosDoDia(hora: string) {
+  const [h, m] = hora.split(":").map(Number);
+  return h * 60 + m;
+}
+
+// Intervalos [inicio, fim) com interseção. Blocos apenas encostados (um
+// termina às 08:30 e o outro começa às 08:30) não se sobrepõem.
+export function horariosSobrepostos(a: Horario, b: Horario) {
+  return (
+    minutosDoDia(a.inicio) < minutosDoDia(b.fim) &&
+    minutosDoDia(b.inicio) < minutosDoDia(a.fim)
+  );
+}
+
+// Aula do mesmo dia cujo horário se sobrepõe ao informado, inclusive em outra
+// linha da grade: blocos de 45 e 50 minutos (ex.: 07:40-08:30 e 07:50-08:35)
+// se sobrepõem sem ser a mesma célula. ignorarId exclui a aula sendo movida.
+export function buscarAulaSobreposta(
+  aulas: Aula[],
+  dia: DiaSemana,
+  horario: Horario,
+  ignorarId?: string,
+) {
+  return aulas.find(
+    (aula) =>
+      aula.dia === dia &&
+      aula.id !== ignorarId &&
+      horariosSobrepostos(aula, horario),
+  );
+}
+
 export function intervaloDepois(horario: Horario, intervalos: Intervalo[]) {
   // Comparar também com inicio repetia o intervalo na linha seguinte.
   return intervalos.find(
@@ -113,7 +144,7 @@ export function verificarDrop(
     return "invalida";
   const destino = buscarAula(aulas, dia, horario);
   if (destino && destino.id === origem?.id) return "mesma-celula";
-  if (destino) return "ocupada";
+  if (buscarAulaSobreposta(aulas, dia, horario, origem?.id)) return "ocupada";
   return origem ? "mover" : "nova";
 }
 
