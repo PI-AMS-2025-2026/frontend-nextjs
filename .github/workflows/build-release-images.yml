@@ -1,0 +1,142 @@
+# Publica a imagem de produção do frontend no ghcr.io após os testes passarem.
+# A imagem é ÚNICA para todos os ambientes: a URL da API é informada em runtime
+# pela variável API_URL (ver docker-entrypoint.sh e README).
+# O DEPLOY não é feito aqui: é responsabilidade do repositório de infraestrutura,
+# que é notificado via `repository_dispatch` quando a branch é `dev`.
+name: build-release-images
+
+on:
+  push:
+    branches: [dev, staging, main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-release-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Reutiliza o ci-tests: a imagem só é construída se lint/tipos/testes/build passarem.
+  tests:
+    uses: ./.github/workflows/ci-tests.yml
+    permissions:
+      contents: read
+
+  build:
+    name: Build e push da imagem
+    needs: tests
+    # Só publica a partir das branches dev/staging/main e de tags vX.Y.Z
+    # (evita publicar via workflow_dispatch em outras branches).
+    if: github.ref_type == 'tag' || contains(fromJSON('["dev", "staging", "main"]'), github.ref_name)
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+      sha: ${{ steps.vars.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Calcular a tag imutável (sha-<7>)
+        id: vars
+        env:
+          # Valores passados via env: nunca interpolar expressões do Actions
+          # diretamente dentro do script shell.
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo "tag=sha-${GIT_SHA:0:7}"
+            echo "sha=$GIT_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Metadados da imagem (tags e labels OCI)
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          # ghcr.io exige o nome em minúsculas.
+          images: ghcr.io/${{ github.repository }}
+          # O `latest` é controlado explicitamente (somente main).
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=${{ steps.vars.outputs.tag }}
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+          # O rótulo runtime-api-url permite aos scripts de deploy verificarem
+          # que a imagem recebe a URL da API pela variável API_URL.
+          labels: |
+            org.opencontainers.image.title=frontend-nextjs
+            org.opencontainers.image.description=Frontend do Projeto Integrador (Next.js) - URL da API em runtime
+            org.opencontainers.image.vendor=PI AMS 2025-2026
+            br.fatec.gini.runtime-api-url=true
+
+      - name: Build e push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Sem build-args: o bundle leva o placeholder fixo do Dockerfile,
+          # trocado pela API_URL na inicialização do container.
+          cache-from: type=gha,scope=frontend-unified
+          cache-to: type=gha,mode=max,scope=frontend-unified
+
+  notify-infra:
+    name: Notificar repositório de infraestrutura
+    needs: build
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Disparar repository_dispatch (image-published)
+        env:
+          INFRA_TOKEN: ${{ secrets.INFRA_DISPATCH_TOKEN }}
+          INFRA_REPOSITORY: ${{ vars.INFRA_REPOSITORY }}
+          IMAGE_TAG: ${{ needs.build.outputs.tag }}
+          COMMIT_SHA: ${{ needs.build.outputs.sha }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$INFRA_TOKEN" ]; then
+            echo "::error::O secret INFRA_DISPATCH_TOKEN não está configurado. Ele precisa de permissão de repository_dispatch no repositório de infraestrutura (fine-grained PAT com Contents: write, ou GitHub App)."
+            exit 1
+          fi
+
+          if [ -z "$INFRA_REPOSITORY" ]; then
+            echo "::error::A variable INFRA_REPOSITORY (formato owner/repo) não está configurada."
+            exit 1
+          fi
+
+          # O JSON é montado com jq a partir de variáveis de ambiente,
+          # nunca por interpolação direta de expressões do Actions no script.
+          payload="$(jq -n \
+            --arg tag "$IMAGE_TAG" \
+            --arg sha "$COMMIT_SHA" \
+            --arg branch "$BRANCH" \
+            '{event_type: "image-published", client_payload: {service: "frontend", tag: $tag, sha: $sha, branch: $branch}}')"
+
+          curl --fail-with-body --silent --show-error \
+            -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $INFRA_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$INFRA_REPOSITORY/dispatches" \
+            -d "$payload"
+
+          echo "Notificação enviada para $INFRA_REPOSITORY (tag: $IMAGE_TAG)."

@@ -1,116 +1,160 @@
-"use client"
+"use client";
 
-import * as React from "react"
+import * as React from "react";
+import { cn } from "@/lib/utils";
 
-import { cn } from "@/lib/utils"
+interface TableColumn<T> {
+  key: string;
+  label: React.ReactNode;
+  headerClassName?: string;
+  cellClassName?: string;
+  render?: (item: T, index: number) => React.ReactNode;
+}
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+interface TableAction<T> {
+  label: string | ((item: T) => string);
+  icon: React.ReactNode | ((item: T) => React.ReactNode);
+  onClick: (item: T) => void;
+  className?: string;
+  disabled?: (item: T) => boolean;
+}
+
+interface DataTableProps<T> {
+  data: T[];
+  columns: TableColumn<T>[];
+  emptyMessage?: string;
+  actions?: TableAction<T>[];
+  getRowKey?: (item: T, index: number) => React.Key;
+  className?: string;
+  tableClassName?: string;
+  compact?: boolean;
+}
+
+function DataTable<T>({
+  data,
+  columns,
+  emptyMessage = "Nenhum registro encontrado.",
+  actions = [],
+  getRowKey,
+  className,
+  tableClassName,
+  compact = false,
+}: DataTableProps<T>) {
+  const cellPadding = compact ? "px-3.5" : "px-6";
+
   return (
     <div
-      data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      className={cn(
+        "w-full overflow-x-auto rounded-[10px] border border-[#C8CDD2]",
+        className,
+      )}
     >
-      <table
-        data-slot="table"
-        className={cn("w-full caption-bottom text-sm", className)}
-        {...props}
-      />
+      <table className={cn("w-full border-collapse", tableClassName)}>
+        {/* Cabeçalho */}
+        <thead>
+          <tr className="h-[51px] bg-[#0099AA] text-white">
+            {columns.map((column) => (
+              <th
+                key={column.key}
+                className={cn(
+                  cellPadding,
+                  "text-left text-[15px] font-semibold",
+                  column.headerClassName,
+                )}
+              >
+                {column.label}
+              </th>
+            ))}
+
+            {actions.length > 0 && (
+              <th
+                className={cn(
+                  cellPadding,
+                  "text-right text-[15px] font-semibold",
+                )}
+              >
+                Ações
+              </th>
+            )}
+          </tr>
+        </thead>
+
+        {/* Corpo */}
+        <tbody>
+          {data.length === 0 ? (
+            <tr>
+              <td
+                colSpan={columns.length + (actions.length > 0 ? 1 : 0)}
+                className="px-6 py-8 text-center text-sm text-[#17264D]/70"
+              >
+                {emptyMessage}
+              </td>
+            </tr>
+          ) : (
+            data.map((item, index) => (
+              <tr
+                key={getRowKey?.(item, index) ?? index}
+                className={cn(
+                  "h-[46px] border-b border-[#D0D4D8] last:border-b-0",
+                  index % 2 === 0 ? "bg-white" : "bg-[#F0F0F0]",
+                )}
+              >
+                {columns.map((column) => (
+                  <td
+                    key={column.key}
+                    className={cn(
+                      cellPadding,
+                      "py-2 text-[15px] text-[#171717]",
+                      column.cellClassName,
+                    )}
+                  >
+                    {column.render
+                      ? column.render(item, index)
+                      : String(
+                          (item as Record<string, unknown>)[column.key] ?? "",
+                        )}
+                  </td>
+                ))}
+
+                {actions.length > 0 && (
+                  <td className={cn(cellPadding, "py-2")}>
+                    <div className="flex justify-end gap-2">
+                      {actions.map((action) => (
+                        (() => {
+                          const label = typeof action.label === "function" ? action.label(item) : action.label;
+                          const icon = typeof action.icon === "function" ? action.icon(item) : action.icon;
+                          return (
+                            <button
+                              key={label}
+                              type="button"
+                              aria-label={label}
+                              title={label}
+                              onClick={() => action.onClick(item)}
+                              disabled={action.disabled?.(item) ?? false}
+                              className={cn(
+                                "flex size-[34px] items-center justify-center rounded-[7px]",
+                                "border border-[#D0D4D8] bg-white",
+                                "text-[#0099AA] transition-colors",
+                                "hover:bg-[#0099AA]/10",
+                                "disabled:pointer-events-none disabled:opacity-50",
+                                action.className,
+                              )}
+                            >
+                              {icon}
+                            </button>
+                          );
+                        })()
+                      ))}
+                    </div>
+                  </td>
+                )}
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
     </div>
-  )
+  );
 }
 
-function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
-  return (
-    <thead
-      data-slot="table-header"
-      className={cn("[&_tr]:border-b", className)}
-      {...props}
-    />
-  )
-}
-
-function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
-  return (
-    <tbody
-      data-slot="table-body"
-      className={cn("[&_tr:last-child]:border-0", className)}
-      {...props}
-    />
-  )
-}
-
-function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
-  return (
-    <tfoot
-      data-slot="table-footer"
-      className={cn(
-        "border-t bg-muted/50 font-medium [&>tr]:last:border-b-0",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
-function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
-  return (
-    <tr
-      data-slot="table-row"
-      className={cn(
-        "border-b transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
-function TableHead({ className, ...props }: React.ComponentProps<"th">) {
-  return (
-    <th
-      data-slot="table-head"
-      className={cn(
-        "h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-foreground [&:has([role=checkbox])]:pr-0",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
-function TableCell({ className, ...props }: React.ComponentProps<"td">) {
-  return (
-    <td
-      data-slot="table-cell"
-      className={cn(
-        "p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
-function TableCaption({
-  className,
-  ...props
-}: React.ComponentProps<"caption">) {
-  return (
-    <caption
-      data-slot="table-caption"
-      className={cn("mt-4 text-sm text-muted-foreground", className)}
-      {...props}
-    />
-  )
-}
-
-export {
-  Table,
-  TableHeader,
-  TableBody,
-  TableFooter,
-  TableHead,
-  TableRow,
-  TableCell,
-  TableCaption,
-}
+export { DataTable };
